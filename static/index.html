@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kış Kalkanı</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+:root{--bg:#f6f8fa;--fg:#1b2733;--card:#fff;--bd:#d6dde4;--g:#2e9e4f;--o:#f08c00;--r:#d62828}
+@media(prefers-color-scheme:dark){:root{--bg:#10161c;--fg:#e6edf3;--card:#18212a;--bd:#2d3a46}}
+*{box-sizing:border-box}body{margin:0;font:14px system-ui,sans-serif;background:var(--bg);color:var(--fg)}
+header{padding:10px 16px;background:#16324f;color:#fff;display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+header h1{font-size:18px;margin:0}nav button{background:none;border:0;color:#cfe0f1;padding:6px 12px;cursor:pointer;font-size:14px;border-radius:6px}
+nav button.on{background:#2b5a88;color:#fff}main{padding:14px;max-width:1200px;margin:auto}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:12px;margin-bottom:12px}
+.row{display:flex;gap:12px;flex-wrap:wrap}.row>*{flex:1 1 320px}
+select,input,button,textarea{font:inherit;padding:5px 8px;border:1px solid var(--bd);border-radius:6px;background:var(--card);color:var(--fg)}
+button.pri{background:#2b5a88;color:#fff;border-color:#2b5a88;cursor:pointer}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:5px 8px;border-bottom:1px solid var(--bd)}th{cursor:default}
+.tag{padding:1px 8px;border-radius:10px;color:#fff;font-size:12px}.acik{background:var(--g)}.riskli{background:var(--o)}.kapali{background:var(--r)}
+#map{width:100%;height:600px;border:1px solid var(--bd);border-radius:8px;z-index:0}.hq{background:#16324f;color:#fff;border:2px solid #fff;border-radius:4px;width:22px;height:22px;text-align:center;font:bold 14px/18px system-ui;box-shadow:0 0 4px #000}.lbl{font-size:11px;font-weight:600;padding:1px 4px}
+.hidden{display:none}.err{color:var(--r)}.muted{opacity:.7}.filters{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+</style></head><body>
+<header><h1>❄ Kış Kalkanı</h1><nav id="nav"></nav></header>
+<main>
+<section id="v-harita"><div class="row"><div style="flex:2 1 560px"><div id="map"></div>
+<div class="muted">Yeşil: açık · Turuncu: riskli · Kırmızı: kapalı · H: hastaneli ilçe merkezi · ● köy · kesikli çizgi: stabilize, noktalı: toprak yol. Bir yola ya da yerleşime tıklayın. Sağ üstten uydu/sokak katmanını seçebilirsiniz.</div></div>
+<div id="detay" class="card" style="flex:1 1 300px">Bir öğe seçin.</div></div></section>
+<section id="v-yerlesim" class="hidden"><div class="filters">
+<select id="y-ilce"><option value="">Tüm ilçeler</option></select>
+<select id="y-tip"><option value="">Merkez + köy</option><option value="merkez">Merkez</option><option value="koy">Köy</option></select>
+<select id="y-sirala"><option value="">Sıralama yok</option><option value="rakim_m">Rakım</option><option value="nufus">Nüfus</option><option value="ad">Ad</option></select>
+<select id="y-yon"><option value="asc">Artan</option><option value="desc">Azalan</option></select></div>
+<div class="card"><table id="y-tbl"></table></div></section>
+<section id="v-yol" class="hidden"><div class="filters">
+<select id="r-durum"><option value="">Tüm durumlar</option><option>acik</option><option>riskli</option><option>kapali</option></select>
+<select id="r-tip"><option value="">Tüm tipler</option><option>asfalt</option><option>stabilize</option><option>toprak</option></select>
+<select id="r-hava"><option value="">Tüm hava bölgeleri</option></select></div>
+<div class="card"><table id="r-tbl"></table></div></section>
+<section id="v-gecmis" class="hidden"><div class="card"><table id="g-tbl"></table></div></section>
+</main>
+<script>
+const $=s=>document.querySelector(s);
+const api=async(u,o)=>{const r=await fetch(u,o);const j=await r.json();if(!r.ok)throw new Error(j.hata||r.status);return j};
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const tag=d=>`<span class="tag ${d}">${d}</span>`;
+const COL={acik:'#2e9e4f',riskli:'#f08c00',kapali:'#d62828'};
+let G=null;
+const views=['harita','yerlesim','yol','gecmis'],names={harita:'Harita',yerlesim:'Yerleşimler',yol:'Yollar',gecmis:'Geçmiş'};
+$('#nav').innerHTML=views.map(v=>`<button data-v="${v}">${names[v]}</button>`).join('');
+function show(v){views.forEach(x=>{$('#v-'+x).classList.toggle('hidden',x!==v)});
+ document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));
+ ({harita:harita,yerlesim:yerlesim,yol:yol,gecmis:gecmis})[v]()}
+$('#nav').onclick=e=>e.target.dataset.v&&show(e.target.dataset.v);
+
+async function loadG(){G=await api('/api/graf');
+ const ilceler=[...new Set(G.yerlesimler.map(y=>y.ilce))].sort(), hv=[...new Set(G.yollar.map(y=>y.hava_bolgesi))].sort();
+ $('#y-ilce').innerHTML='<option value="">Tüm ilçeler</option>'+ilceler.map(i=>`<option>${esc(i)}</option>`).join('');
+ $('#r-hava').innerHTML='<option value="">Tüm hava bölgeleri</option>'+hv.map(i=>`<option>${esc(i)}</option>`).join('')}
+const ad=id=>(G.yerlesimler.find(y=>y.id===id)||{}).ad||id;
+
+let MAP=null,LAYER=null,fitted=false;
+async function harita(){await loadG();const Y=G.yerlesimler;
+ if(!MAP){MAP=L.map('map',{maxZoom:19,zoomControl:true});
+  const sat=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Uydu: Esri, Maxar, Earthstar Geographics'});
+  const lab=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',{maxZoom:19});
+  const osm=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap katkıda bulunanlar'});
+  sat.addTo(MAP);lab.addTo(MAP);
+  L.control.layers({'Uydu':sat,'Sokak (OSM)':osm},{'İl/ilçe adları':lab}).addTo(MAP);
+  LAYER=L.layerGroup().addTo(MAP);L.control.scale({imperial:false}).addTo(MAP)}
+ setTimeout(()=>MAP.invalidateSize(),50);LAYER.clearLayers();
+ const pos={};Y.forEach(y=>pos[y.id]=[y.lat,y.lon]);
+ G.yollar.forEach(r=>{const a=pos[r.baslangic],b=pos[r.bitis];if(!a||!b)return;
+  const dash=r.tip==='toprak'?'2 8':r.tip==='stabilize'?'10 6':null;
+  L.polyline([a,b],{color:'#fff',weight:9,opacity:.55}).addTo(LAYER);
+  L.polyline([a,b],{color:COL[r.durum],weight:5,opacity:1,dashArray:dash}).addTo(LAYER)
+   .bindTooltip(`${r.id}: ${ad(r.baslangic)} – ${ad(r.bitis)} (${r.durum}, ${r.uzunluk_km} km)`,{sticky:true}).on('click',()=>yolDetay(r.id));
+  L.polyline([a,b],{color:'#000',weight:18,opacity:0}).addTo(LAYER).on('click',()=>yolDetay(r.id))});
+ Y.forEach(y=>{let m;
+  if(y.tip==='merkez')m=L.marker(pos[y.id],{icon:L.divIcon({className:'',html:'<div class="hq">H</div>',iconSize:[22,22],iconAnchor:[11,11]})}).bindTooltip(y.ad,{permanent:true,direction:'right',offset:[12,0],className:'lbl'});
+  else m=L.circleMarker(pos[y.id],{radius:7,color:'#fff',weight:2,fillColor:'#2b6cb0',fillOpacity:1}).bindTooltip(y.ad,{direction:'top'});
+  m.addTo(LAYER).on('click',()=>yerDetay(y.id))});
+ if(!fitted&&Y.length){MAP.fitBounds(L.latLngBounds(Object.values(pos)).pad(.12));fitted=true}}
+
+async function yerDetay(id){const y=await api('/api/yerlesimler/'+encodeURIComponent(id));
+ $('#detay').innerHTML=`<h3>${esc(y.ad)} <small>(${y.id})</small></h3>
+ <div>İlçe: ${esc(y.ilce)} · Rakım: ${y.rakim_m} m · ${y.tip==='merkez'?'Hastane: '+(y.hastane?'var':'yok'):'Nüfus: '+y.nufus}</div>
+ <h4>Bağlı yollar / komşular</h4><table>${y.komsular.map(k=>`<tr><td><a href="#" data-r="${k.yol_id}">${k.yol_id}</a></td><td>${esc(k.ad)}</td><td>${k.uzunluk_km} km</td><td>${tag(k.yol_durumu)}</td></tr>`).join('')}</table>`;
+ $('#detay').onclick=e=>{if(e.target.dataset.r){e.preventDefault();yolDetay(e.target.dataset.r)}}}
+
+async function yolDetay(id){const[r,h]=await Promise.all([api('/api/yollar/'+id),api(`/api/yollar/${id}/gecmis`)]);
+ $('#detay').innerHTML=`<h3>${r.id}: ${esc(ad(r.baslangic))} – ${esc(ad(r.bitis))}</h3>
+ <div>${tag(r.durum)} · ${r.tip} · ${r.uzunluk_km} km · en yüksek ${r.en_yuksek_rakim_m} m · hava: ${esc(r.hava_bolgesi)}</div>
+ <h4>Durumu değiştir</h4>
+ <div class="filters"><select id="n-durum">${['acik','riskli','kapali'].map(d=>`<option ${d===r.durum?'selected':''}>${d}</option>`).join('')}</select>
+ <input id="n-kim" placeholder="Kim" value="${esc(localStorage.kim||'')}"></div>
+ <textarea id="n-ger" placeholder="Gerekçe" style="width:100%" rows="2"></textarea>
+ <button class="pri" id="n-btn">Kaydet</button> <span id="n-err" class="err"></span>
+ <h4>Geçmiş</h4><table>${h.map(x=>`<tr><td>${x.zaman.replace('T',' ').slice(0,19)}</td><td>${esc(x.kim)}</td><td>${x.eski}→${x.yeni}</td><td>${esc(x.gerekce)}</td></tr>`).join('')||'<tr><td class="muted">Kayıt yok</td></tr>'}</table>`;
+ $('#n-btn').onclick=async()=>{try{localStorage.kim=$('#n-kim').value;
+  await api(`/api/yollar/${id}/durum`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({durum:$('#n-durum').value,kim:$('#n-kim').value,gerekce:$('#n-ger').value})});
+  await harita();yolDetay(id)}catch(e){$('#n-err').textContent=e.message}}}
+
+async function yerlesim(){await loadG?.();const p=new URLSearchParams();
+ [['ilce','#y-ilce'],['tip','#y-tip'],['sirala','#y-sirala'],['yon','#y-yon']].forEach(([k,s])=>{if($(s).value)p.set(k,$(s).value)});
+ const L=await api('/api/yerlesimler?'+p);
+ $('#y-tbl').innerHTML='<tr><th>ID</th><th>Ad</th><th>İlçe</th><th>Tip</th><th>Rakım (m)</th><th>Nüfus</th><th>Hastane</th></tr>'+L.map(y=>`<tr><td>${y.id}</td><td><a href="#" data-y="${y.id}">${esc(y.ad)}</a></td><td>${esc(y.ilce)}</td><td>${y.tip}</td><td>${y.rakim_m}</td><td>${y.nufus??''}</td><td>${y.hastane?'✔':''}</td></tr>`).join('');}
+$('#v-yerlesim').onchange=yerlesim;
+$('#y-tbl').onclick=e=>{if(e.target.dataset.y){e.preventDefault();show('harita');yerDetay(e.target.dataset.y)}};
+
+async function yol(){const p=new URLSearchParams();
+ [['durum','#r-durum'],['tip','#r-tip'],['hava_bolgesi','#r-hava']].forEach(([k,s])=>{if($(s).value)p.set(k,$(s).value)});
+ const L=await api('/api/yollar?'+p);
+ $('#r-tbl').innerHTML='<tr><th>ID</th><th>Güzergâh</th><th>km</th><th>Tip</th><th>Max rakım</th><th>Hava</th><th>Durum</th></tr>'+L.map(r=>`<tr><td><a href="#" data-r="${r.id}">${r.id}</a></td><td>${esc(ad(r.baslangic))} – ${esc(ad(r.bitis))}</td><td>${r.uzunluk_km}</td><td>${r.tip}</td><td>${r.en_yuksek_rakim_m}</td><td>${esc(r.hava_bolgesi)}</td><td>${tag(r.durum)}</td></tr>`).join('')}
+$('#v-yol').onchange=yol;
+$('#r-tbl').onclick=e=>{if(e.target.dataset.r){e.preventDefault();show('harita');yolDetay(e.target.dataset.r)}};
+
+async function gecmis(){const L=await api('/api/gecmis');
+ $('#g-tbl').innerHTML='<tr><th>Zaman (UTC)</th><th>Yol</th><th>Kim</th><th>Değişim</th><th>Gerekçe</th></tr>'+(L.map(x=>`<tr><td>${x.zaman.replace('T',' ').slice(0,19)}</td><td>${x.yol_id}</td><td>${esc(x.kim)}</td><td>${x.eski}→${x.yeni}</td><td>${esc(x.gerekce)}</td></tr>`).join('')||'<tr><td class="muted">Henüz değişiklik yok</td></tr>')}
+show('harita');
+</script></body></html>

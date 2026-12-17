@@ -1,0 +1,1 @@
+﻿import time, threading, subprocess, sys, webview; threading.Thread(target=lambda: subprocess.Popen([sys.executable, "server.py"]), daemon=True).start(); time.sleep(1.5); webview.create_window("Kış Kalkanı — Acil Müdahale", "http://127.0.0.1:8000", width=1160, height=780); webview.start()
